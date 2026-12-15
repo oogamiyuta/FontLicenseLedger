@@ -1,0 +1,65 @@
+{
+  "Version": 1,
+  "Fonts": [
+    {
+      "Id": "sample-font-a",
+      "FamilyName": "星屑ゴシック(架空)",
+      "FullName": "星屑ゴシック Regular(架空)",
+      "FileName": "hoshikuzu-gothic.ttf",
+      "FilePath": "",
+      "SourceKind": "ファイル",
+      "Author": "架空工房",
+      "DistributorUrl": "https://example.invalid/fonts/hoshikuzu",
+      "CheckedDate": "2026-12-01",
+      "CommercialUse": 1,
+      "Credit": 1,
+      "Redistribution": 2,
+      "Modification": 3,
+      "CreditName": "星屑ゴシック(架空)",
+      "CreditTemplate": "",
+      "Notes": "架空サンプル。条件は配布元で確認して記録する例です。",
+      "MetadataCopyright": "",
+      "MetadataLicense": "",
+      "MetadataLicenseUrl": "",
+      "MetadataVersion": "",
+      "MetadataDesigner": "",
+      "UpdatedAt": "2026-12-01 10:00:00"
+    },
+    {
+      "Id": "sample-font-c",
+      "FamilyName": "未確認フォント(架空)",
+      "FullName": "",
+      "FileName": "",
+      "FilePath": "",
+      "SourceKind": "インストール済み",
+      "Author": "",
+      "DistributorUrl": "",
+      "CheckedDate": "",
+      "CommercialUse": 0,
+      "Credit": 0,
+      "Redistribution": 0,
+      "Modification": 0,
+      "CreditName": "",
+      "CreditTemplate": "",
+      "Notes": "架空サンプル。条件未確認のため警告表示になります。",
+      "MetadataCopyright": "",
+      "MetadataLicense": "",
+      "MetadataLicenseUrl": "",
+      "MetadataVersion": "",
+      "MetadataDesigner": "",
+      "UpdatedAt": "2026-12-10 10:00:00"
+    }
+  ],
+  "Works": [
+    {
+      "Id": "sample-work-1",
+      "Title": "架空サムネイル 2026-12-01",
+      "Kind": "サムネイル",
+      "FontIds": [
+        "sample-font-a"
+      ],
+      "Notes": "架空サンプル作品です。",
+      "UpdatedAt": "2026-12-01 11:00:00"
+    }
+  ]
+}
