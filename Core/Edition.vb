@@ -51,6 +51,18 @@ Public Module EditionGate
         End Get
     End Property
 
+    Public ReadOnly Property CanMediaCredit As Boolean
+        Get
+            Return True
+        End Get
+    End Property
+
+    Public ReadOnly Property CanExportLedger As Boolean
+        Get
+            Return True
+        End Get
+    End Property
+
     ' --- 有料版のみ(無料版では案内表示だけ) ---
     Public ReadOnly Property CanBulkWorkCredit As Boolean
         Get
@@ -71,6 +83,24 @@ Public Module EditionGate
     End Property
 
     Public ReadOnly Property CanUnconfirmedReport As Boolean
+        Get
+            Return False
+        End Get
+    End Property
+
+    Public ReadOnly Property CanEvidenceZip As Boolean
+        Get
+            Return False
+        End Get
+    End Property
+
+    Public ReadOnly Property CanInstalledBulkAutoFill As Boolean
+        Get
+            Return False
+        End Get
+    End Property
+
+    Public ReadOnly Property CanProjectCredit As Boolean
         Get
             Return False
         End Get

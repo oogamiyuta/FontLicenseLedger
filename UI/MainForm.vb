@@ -18,6 +18,7 @@ Public Class MainForm
     Private _creditFonts As CheckedListBox
     Private _creditWorkCombo As ComboBox
     Private _creditStyleCombo As ComboBox
+    Private _creditMediaCombo As ComboBox
     Private _creditText As TextBox
     Private _creditWarnings As TextBox
     Private _statusLabel As ToolStripStatusLabel
@@ -35,6 +36,15 @@ Public Class MainForm
     Private _cmbCredit As ComboBox
     Private _cmbRedistribution As ComboBox
     Private _cmbModification As ComboBox
+    Private _cmbDoujin As ComboBox
+    Private _cmbVideo As ComboBox
+    Private _cmbGameEmbed As ComboBox
+    Private _cmbLogo As ComboBox
+    Private _cmbEmbedding As ComboBox
+    Private _txtLicenseName As TextBox
+    Private _txtAcquired As TextBox
+    Private _txtEvidencePath As TextBox
+    Private _txtEvidenceNote As TextBox
     Private _txtCreditName As TextBox
     Private _txtCreditTemplate As TextBox
     Private _txtNotes As TextBox
@@ -81,6 +91,9 @@ Public Class MainForm
         toolbar.Controls.Add(MakeButton("手動で追加", AddressOf OnAddManual))
         toolbar.Controls.Add(MakeButton("選択フォントを削除", AddressOf OnDeleteFont))
         toolbar.Controls.Add(MakeButton("台帳を保存", Sub() SaveLedgerData(showMessage:=True)))
+        toolbar.Controls.Add(MakeButton("CSVへ書き出す", AddressOf OnExportCsv))
+        toolbar.Controls.Add(MakeButton("JSONへ書き出す", AddressOf OnExportJson))
+        toolbar.Controls.Add(MakeButton("CSV/JSONを読み込む", AddressOf OnImportLedgerFile))
         If Not EditionGate.IsPro Then
             toolbar.Controls.Add(MakeButton("有料版の案内", AddressOf OnProNotice))
         End If
@@ -118,7 +131,7 @@ Public Class MainForm
         _searchText = New TextBox With {.Width = 220}
         AddHandler _searchText.TextChanged, Sub() RefreshFontGrid()
         filterBar.Controls.Add(_searchText)
-        _filterUnconfirmed = New CheckBox With {.Text = "未確認のみ表示", .AutoSize = True,
+        _filterUnconfirmed = New CheckBox With {.Text = "要確認・未入力のみ表示", .AutoSize = True,
                                                 .Padding = New Padding(8, 4, 0, 0)}
         AddHandler _filterUnconfirmed.CheckedChanged, Sub() RefreshFontGrid()
         filterBar.Controls.Add(_filterUnconfirmed)
@@ -148,7 +161,7 @@ Public Class MainForm
         AddColumn(_fontGrid, "Commercial", "商用", 70)
         AddColumn(_fontGrid, "Credit", "クレジット", 90)
         AddColumn(_fontGrid, "Redistribution", "再配布", 70)
-        AddColumn(_fontGrid, "State", "状態", 90)
+        AddColumn(_fontGrid, "State", "状態", 150)
         AddHandler _fontGrid.SelectionChanged, AddressOf OnFontSelectionChanged
         split.Panel1.Controls.Add(_fontGrid)
 
@@ -172,6 +185,15 @@ Public Class MainForm
         _cmbCredit = AddComboRow(detail, "クレジット", {"未確認", "必要", "不要", "条件付き"})
         _cmbRedistribution = AddComboRow(detail, "再配布", {"未確認", "可", "不可", "条件付き"})
         _cmbModification = AddComboRow(detail, "改変", {"未確認", "可", "不可", "条件付き"})
+        _cmbDoujin = AddComboRow(detail, "同人販売", {"未確認", "可", "不可", "条件付き"})
+        _cmbVideo = AddComboRow(detail, "動画・配信", {"未確認", "可", "不可", "条件付き"})
+        _cmbGameEmbed = AddComboRow(detail, "ゲーム組込", {"未確認", "可", "不可", "条件付き"})
+        _cmbLogo = AddComboRow(detail, "ロゴ利用", {"未確認", "可", "不可", "条件付き"})
+        _cmbEmbedding = AddComboRow(detail, "フォント埋め込み", {"未確認", "可", "不可", "条件付き"})
+        _txtLicenseName = AddTextRow(detail, "ライセンス名")
+        _txtAcquired = AddTextRow(detail, "取得日(yyyy-MM-dd)")
+        _txtEvidencePath = AddTextRow(detail, "証跡ファイルパス")
+        _txtEvidenceNote = AddTextRow(detail, "証跡メモ", multiline:=True)
         _txtCreditName = AddTextRow(detail, "クレジット表記名")
         _txtCreditTemplate = AddTextRow(detail, "指定クレジット文")
         _txtNotes = AddTextRow(detail, "メモ", multiline:=True)
@@ -192,7 +214,7 @@ Public Class MainForm
             .AutoSize = True,
             .Text = "※ 条件の可否は配布元で自分で確認した記録が正です。" & vbLf &
                     "フォント内情報から本ソフトが可否を断定することはありません。" & vbLf &
-                    "指定クレジット文では {フォント名} {作者} {URL} が置換されます。"}
+                    "指定クレジット文では {フォント名} {作者名} {配布元URL} {ライセンス名} が置換されます。"}
         detail.RowStyles.Add(New RowStyle(SizeType.AutoSize))
         detail.Controls.Add(note, 0, detail.RowCount)
         detail.SetColumnSpan(note, 2)
@@ -265,6 +287,15 @@ Public Class MainForm
         _creditStyleCombo.SelectedIndex = 0
         topBar.Controls.Add(_creditStyleCombo)
         topBar.Controls.Add(MakeButton("クレジット文を生成", AddressOf OnGenerateCredit))
+        topBar.Controls.Add(New Label With {.Text = "媒体:", .AutoSize = True,
+                                            .Padding = New Padding(8, 6, 0, 0)})
+        _creditMediaCombo = New ComboBox With {.Width = 190, .DropDownStyle = ComboBoxStyle.DropDownList}
+        For Each mediaKind In CreditMediaGenerator.AllMedia()
+            _creditMediaCombo.Items.Add(CreditMediaGenerator.MediaLabel(mediaKind))
+        Next
+        _creditMediaCombo.SelectedIndex = 0
+        topBar.Controls.Add(_creditMediaCombo)
+        topBar.Controls.Add(MakeButton("媒体別に生成してコピー", AddressOf OnGenerateMediaCreditCopy))
         layout.Controls.Add(topBar, 0, 0)
         layout.SetColumnSpan(topBar, 2)
 
@@ -389,7 +420,7 @@ Public Class MainForm
         Dim query = If(_searchText Is Nothing, "", _searchText.Text.Trim())
         Dim result = _ledger.Fonts.AsEnumerable()
         If _filterUnconfirmed IsNot Nothing AndAlso _filterUnconfirmed.Checked Then
-            result = result.Where(Function(f) f.HasUnconfirmed)
+            result = result.Where(Function(f) f.NeedsReview)
         End If
         If query <> "" Then
             result = result.Where(Function(f)
@@ -414,11 +445,17 @@ Public Class MainForm
                     StatusLabels.PermissionLabel(f.CommercialUse),
                     StatusLabels.CreditLabel(f.Credit),
                     StatusLabels.PermissionLabel(f.Redistribution),
-                    If(f.HasUnconfirmed, "⚠ 未確認", "記録済み"))
+                    f.ReviewStateLabel)
                 _fontGrid.Rows(index).Tag = f
-                If f.HasUnconfirmed Then
+                If f.NeedsReview Then
                     _fontGrid.Rows(index).DefaultCellStyle.BackColor =
                         Drawing.Color.FromArgb(255, 243, 205)
+                ElseIf f.HasConditional Then
+                    _fontGrid.Rows(index).DefaultCellStyle.BackColor =
+                        Drawing.Color.FromArgb(220, 235, 255)
+                ElseIf f.Credit = CreditStatus.Required Then
+                    _fontGrid.Rows(index).DefaultCellStyle.BackColor =
+                        Drawing.Color.FromArgb(230, 245, 230)
                 End If
                 If f.Id = selectedId Then _fontGrid.Rows(index).Selected = True
             Next
@@ -455,6 +492,15 @@ Public Class MainForm
         _cmbCredit.SelectedItem = StatusLabels.CreditLabel(font.Credit)
         _cmbRedistribution.SelectedItem = StatusLabels.PermissionLabel(font.Redistribution)
         _cmbModification.SelectedItem = StatusLabels.PermissionLabel(font.Modification)
+        _cmbDoujin.SelectedItem = StatusLabels.PermissionLabel(font.DoujinSaleUse)
+        _cmbVideo.SelectedItem = StatusLabels.PermissionLabel(font.VideoUse)
+        _cmbGameEmbed.SelectedItem = StatusLabels.PermissionLabel(font.GameEmbedUse)
+        _cmbLogo.SelectedItem = StatusLabels.PermissionLabel(font.LogoUse)
+        _cmbEmbedding.SelectedItem = StatusLabels.PermissionLabel(font.EmbeddingUse)
+        _txtLicenseName.Text = font.LicenseName
+        _txtAcquired.Text = font.AcquiredDate
+        _txtEvidencePath.Text = font.EvidenceFilePath
+        _txtEvidenceNote.Text = font.EvidenceNote
         _txtCreditName.Text = font.CreditName
         _txtCreditTemplate.Text = font.CreditTemplate
         _txtNotes.Text = font.Notes
@@ -633,6 +679,12 @@ Public Class MainForm
                             MessageBoxButtons.OK, MessageBoxIcon.Information)
             Return
         End If
+        Dim acquiredDate = _txtAcquired.Text.Trim()
+        If acquiredDate <> "" AndAlso Not FontEntry.IsValidDate(acquiredDate) Then
+            MessageBox.Show("取得日は yyyy-MM-dd 形式で入力してください(例: 2026-12-15)。",
+                            "入力確認", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            Return
+        End If
         Dim checkedDate = _txtChecked.Text.Trim()
         If checkedDate <> "" AndAlso Not FontEntry.IsValidDate(checkedDate) Then
             MessageBox.Show("条件確認日は yyyy-MM-dd 形式で入力してください(例: 2026-12-15)。",
@@ -649,6 +701,15 @@ Public Class MainForm
         font.Credit = StatusLabels.ParseCredit(CStr(_cmbCredit.SelectedItem))
         font.Redistribution = StatusLabels.ParsePermission(CStr(_cmbRedistribution.SelectedItem))
         font.Modification = StatusLabels.ParsePermission(CStr(_cmbModification.SelectedItem))
+        font.DoujinSaleUse = StatusLabels.ParsePermission(CStr(_cmbDoujin.SelectedItem))
+        font.VideoUse = StatusLabels.ParsePermission(CStr(_cmbVideo.SelectedItem))
+        font.GameEmbedUse = StatusLabels.ParsePermission(CStr(_cmbGameEmbed.SelectedItem))
+        font.LogoUse = StatusLabels.ParsePermission(CStr(_cmbLogo.SelectedItem))
+        font.EmbeddingUse = StatusLabels.ParsePermission(CStr(_cmbEmbedding.SelectedItem))
+        font.LicenseName = _txtLicenseName.Text.Trim()
+        font.AcquiredDate = _txtAcquired.Text.Trim()
+        font.EvidenceFilePath = _txtEvidencePath.Text.Trim()
+        font.EvidenceNote = _txtEvidenceNote.Text
         font.CreditName = _txtCreditName.Text.Trim()
         font.CreditTemplate = _txtCreditTemplate.Text.Trim()
         font.Notes = _txtNotes.Text
@@ -763,6 +824,103 @@ Public Class MainForm
         SetStatus($"クレジット文を生成しました(対象{result.Included.Count}件、警告{result.Warnings.Count}件)。")
     End Sub
 
+    ''' <summary>媒体別テンプレートで生成し、そのままクリップボードへコピーする(ワンクリック)。</summary>
+    Private Sub OnGenerateMediaCreditCopy(sender As Object, e As EventArgs)
+        Dim fonts = _creditFonts.CheckedItems.Cast(Of FontListItem)().
+            Select(Function(i) i.Font).ToList()
+        If fonts.Count = 0 Then
+            MessageBox.Show("クレジット対象のフォントをチェックしてください。",
+                            "フォント台帳工房", MessageBoxButtons.OK,
+                            MessageBoxIcon.Information)
+            Return
+        End If
+        Dim mediaKind = CType(Math.Max(0, _creditMediaCombo.SelectedIndex), CreditMedia)
+        Dim workItem = TryCast(_creditWorkCombo.SelectedItem, WorkListItem)
+        Dim result = CreditMediaGenerator.GenerateForMedia(
+            fonts, mediaKind, If(workItem Is Nothing, "", workItem.Work.Title))
+        _creditText.Text = result.Text
+        Dim warn As New System.Text.StringBuilder()
+        For Each w In result.Warnings
+            warn.AppendLine("⚠ " & w)
+        Next
+        For Each f In result.ExcludedNotRequired
+            warn.AppendLine($"(クレジット不要と記録のため除外: {f.DisplayName})")
+        Next
+        If warn.Length = 0 Then warn.AppendLine("警告はありません。")
+        _creditWarnings.Text = warn.ToString()
+        Clipboard.SetText(result.Text)
+        SetStatus($"{CreditMediaGenerator.MediaLabel(mediaKind)}のクレジット文を生成してコピーしました(対象{result.Included.Count}件、警告{result.Warnings.Count}件)。")
+    End Sub
+
+    Private Sub OnExportCsv(sender As Object, e As EventArgs)
+        Using dialog As New SaveFileDialog With {
+            .Filter = "CSV (*.csv)|*.csv",
+            .FileName = $"font-ledger-{DateTime.Now:yyyyMMdd}.csv"}
+            If dialog.ShowDialog(Me) <> DialogResult.OK Then Return
+            Try
+                ' Excelで文字化けしないようBOM付きUTF-8で保存する
+                File.WriteAllText(dialog.FileName, LedgerExport.ExportCsv(_ledger),
+                                  New System.Text.UTF8Encoding(True))
+                SetStatus($"CSVへ書き出しました(フォント{_ledger.Fonts.Count}件)。")
+            Catch ex As Exception
+                MessageBox.Show($"書き出せませんでした。{vbLf}{ex.Message}", "エラー",
+                                MessageBoxButtons.OK, MessageBoxIcon.Error)
+            End Try
+        End Using
+    End Sub
+
+    Private Sub OnExportJson(sender As Object, e As EventArgs)
+        Using dialog As New SaveFileDialog With {
+            .Filter = "台帳JSON (*.json)|*.json",
+            .FileName = $"font-ledger-{DateTime.Now:yyyyMMdd}.json"}
+            If dialog.ShowDialog(Me) <> DialogResult.OK Then Return
+            Try
+                File.WriteAllText(dialog.FileName, LedgerStore.SerializeLedger(_ledger),
+                                  New System.Text.UTF8Encoding(False))
+                SetStatus($"JSONへ書き出しました(フォント{_ledger.Fonts.Count}件、作品{_ledger.Works.Count}件)。")
+            Catch ex As Exception
+                MessageBox.Show($"書き出せませんでした。{vbLf}{ex.Message}", "エラー",
+                                MessageBoxButtons.OK, MessageBoxIcon.Error)
+            End Try
+        End Using
+    End Sub
+
+    ''' <summary>CSV/JSONから未登録フォントだけを追加する(既存の条件記録は上書きしない)。</summary>
+    Private Sub OnImportLedgerFile(sender As Object, e As EventArgs)
+        Using dialog As New OpenFileDialog With {
+            .Title = "読み込むCSV/JSONを選ぶ",
+            .Filter = "台帳ファイル (*.csv;*.json)|*.csv;*.json|すべてのファイル (*.*)|*.*"}
+            If dialog.ShowDialog(Me) <> DialogResult.OK Then Return
+            Try
+                Dim text = File.ReadAllText(dialog.FileName, System.Text.Encoding.UTF8)
+                Dim candidates As List(Of FontEntry)
+                If dialog.FileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase) Then
+                    Dim imported = LedgerStore.DeserializeLedger(text)
+                    If imported Is Nothing Then
+                        MessageBox.Show("台帳JSONとして読み込めませんでした。", "エラー",
+                                        MessageBoxButtons.OK, MessageBoxIcon.Error)
+                        Return
+                    End If
+                    candidates = imported.Fonts
+                Else
+                    candidates = LedgerExport.ImportCsvFonts(text)
+                End If
+                If candidates.Count = 0 Then
+                    MessageBox.Show("読み込めるフォント行がありませんでした。", "フォント台帳工房",
+                                    MessageBoxButtons.OK, MessageBoxIcon.Information)
+                    Return
+                End If
+                Dim outcome = LedgerExport.AddMissingFonts(_ledger, candidates)
+                SaveLedgerData(showMessage:=False)
+                RefreshAll()
+                SetStatus($"読み込み完了: {outcome.Item1}件追加、{outcome.Item2}件は登録済みのため見送り(既存の条件記録は上書きしていません)。")
+            Catch ex As Exception
+                MessageBox.Show($"読み込めませんでした。{vbLf}{ex.Message}", "エラー",
+                                MessageBoxButtons.OK, MessageBoxIcon.Error)
+            End Try
+        End Using
+    End Sub
+
     Private Sub OnCopyCredit(sender As Object, e As EventArgs)
         If String.IsNullOrWhiteSpace(_creditText.Text) Then Return
         Clipboard.SetText(_creditText.Text)
@@ -787,7 +945,10 @@ Public Class MainForm
             "・作品別の一括クレジット生成" & vbLf &
             "・条件確認日の期限リマインド" & vbLf &
             "・複数PC間の台帳同期用書き出し/読み込み" & vbLf &
-            "・未確認フォントの定期レポート" & vbLf & vbLf &
+            "・未確認フォントの定期レポート" & vbLf &
+            "・取得時点の証跡保管とZIP一括バックアップ" & vbLf &
+            "・インストール済みフォント一括取り込みと作者・ライセンス情報の自動入力" & vbLf &
+            "・作品プロジェクト単位で必須クレジットだけを生成" & vbLf & vbLf &
             "無料版で記録した台帳は有料版でもそのまま使えます。",
             "有料版の案内", MessageBoxButtons.OK, MessageBoxIcon.Information)
     End Sub

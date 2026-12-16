@@ -25,6 +25,9 @@ Public Module SelfTestRunner
         TestMetadata()
         TestScanner(outputDir)
         TestEditionGates()
+        TestUsageAndEvidence()
+        TestMediaCredit(outputDir)
+        TestLedgerExport(outputDir)
         TestSamples(outputDir)
 
         Dim summary = $"selftest: {_passed} passed, {_failed} failed"
@@ -275,7 +278,129 @@ Public Module SelfTestRunner
         Check("edition リマインドは有料版のみ", Not EditionGate.CanReminder)
         Check("edition 同期は有料版のみ", Not EditionGate.CanSyncExportImport)
         Check("edition レポートは有料版のみ", Not EditionGate.CanUnconfirmedReport)
+        Check("edition 媒体別クレジットは可", EditionGate.CanMediaCredit)
+        Check("edition CSV/JSON書き出しは可", EditionGate.CanExportLedger)
+        Check("edition 証跡ZIPは有料版のみ", Not EditionGate.CanEvidenceZip)
+        Check("edition 一括自動入力は有料版のみ", Not EditionGate.CanInstalledBulkAutoFill)
+        Check("edition プロジェクト必須クレジットは有料版のみ", Not EditionGate.CanProjectCredit)
     End Sub
+
+Private Sub TestUsageAndEvidence()
+Dim sample = SampleData.CreateSampleLedger()
+Dim a = sample.Fonts(0)
+Check("usage 用途別が8項目", a.UsagePermissions().Count = 8)
+Check("usage ○×△表示", StatusLabels.PermissionSymbol(PermissionStatus.Allowed) = "○" AndAlso
+StatusLabels.PermissionSymbol(PermissionStatus.Denied) = "×" AndAlso
+StatusLabels.PermissionSymbol(PermissionStatus.Conditional) = "△" AndAlso
+StatusLabels.PermissionSymbol(PermissionStatus.Unconfirmed) = "?")
+Check("usage 記録済み+条件付きは要連絡表示",
+a.ReviewStateLabel.Contains("要連絡"), $"({a.ReviewStateLabel})")
+Check("usage 証跡ありは要確認でない", Not a.NeedsReview)
+Dim c = sample.Fonts(2)
+Check("usage 未入力は要確認・未入力表示",
+c.NeedsReview AndAlso c.ReviewStateLabel.Contains("要確認・未入力"))
+Check("usage 警告に用途別と証跡が含まれる",
+c.Warnings().Any(Function(w) w.Contains("同人販売")) AndAlso
+c.Warnings().Any(Function(w) w.Contains("証跡")))
+Dim videoWarn = c.UsageWarningsFor("動画")
+Check("usage 動画用途の突き合わせ警告",
+videoWarn.Any(Function(w) w.Contains("動画・配信")))
+Dim boothWarn = a.UsageWarningsFor("BOOTH商品")
+Check("usage 記録済み用途は警告なし", boothWarn.Count = 0,
+$"({String.Join(",", boothWarn)})")
+Dim denied = a.CloneEntry()
+denied.VideoUse = PermissionStatus.Denied
+Check("usage 不可記録は警告",
+denied.UsageWarningsFor("動画").Any(Function(w) w.Contains("不可")))
+Dim badDate = a.CloneEntry()
+badDate.AcquiredDate = "2026/12/01"
+Check("usage 取得日形式不正を警告",
+badDate.Warnings().Any(Function(w) w.Contains("取得日")))
+End Sub
+
+Private Sub TestMediaCredit(outputDir As String)
+Dim sample = SampleData.CreateSampleLedger()
+Dim fonts = sample.FontsOfWork(sample.Works(0))
+Dim video = CreditMediaGenerator.GenerateForMedia(
+fonts, CreditMedia.VideoDescription, sample.Works(0).Title)
+Check("media 動画説明欄に見出しとフォント",
+video.Text.Contains("") AndAlso
+video.Text.Contains("星屑ゴシック(架空)"))
+Check("media 不要フォントは本文に含めない",
+Not video.Text.Contains("月明かり明朝") AndAlso
+video.ExcludedNotRequired.Count = 1)
+Dim game = CreditMediaGenerator.GenerateForMedia(fonts, CreditMedia.GameCredit)
+Check("media ゲーム用に作者とライセンス名",
+game.Text.Contains("by 架空工房") AndAlso
+game.Text.Contains("架空ライセンスA"))
+Dim colophon = CreditMediaGenerator.GenerateForMedia(fonts, CreditMedia.DoujinColophon)
+Check("media 奥付用はURLなしの簡潔表記",
+colophon.Text.Contains("使用フォント") AndAlso
+Not colophon.Text.Contains("example.invalid"))
+Dim md = CreditMediaGenerator.GenerateForMedia(fonts, CreditMedia.WebMarkdown)
+Check("media Markdownリンク形式",
+md.Text.Contains("[星屑ゴシック(架空)](https://example.invalid/fonts/hoshikuzu)"))
+Dim html = CreditMediaGenerator.GenerateForMedia(fonts, CreditMedia.WebHtml)
+Check("media HTML形式",
+html.Text.Contains("<ul>") AndAlso html.Text.Contains("href="))
+Dim x = CreditMediaGenerator.GenerateForMedia(fonts, CreditMedia.XPost)
+Check("media X用は1行", Not x.Text.Contains(vbLf))
+Dim many As New List(Of FontEntry)()
+For i = 1 To 20
+Dim f = sample.Fonts(0).CloneEntry()
+f.Id = $"x-{i}"
+f.CreditName = $"長い名前の架空フォント{i}番(架空)"
+many.Add(f)
+Next
+Dim xLong = CreditMediaGenerator.GenerateForMedia(many, CreditMedia.XPost)
+Check("media X文字数超過を警告",
+xLong.Warnings.Any(Function(w) w.Contains("280")))
+Dim templated = sample.Fonts(0).CloneEntry()
+templated.CreditTemplate = "{フォント名} / {作者名} / {配布元URL} / {ライセンス名}"
+CheckEqual("media 指定文の新プレースホルダ置換",
+"星屑ゴシック(架空) / 架空工房 / https://example.invalid/fonts/hoshikuzu / 架空ライセンスA",
+CreditGenerator.CreditLine(templated))
+Check("media HTMLエスケープ",
+CreditMediaGenerator.HtmlEscape("<a&b>") = "&lt;a&amp;b&gt;")
+File.WriteAllText(Path.Combine(outputDir, "sample-media-credit.md"),
+md.Text, New UTF8Encoding(False))
+End Sub
+
+Private Sub TestLedgerExport(outputDir As String)
+Dim sample = SampleData.CreateSampleLedger()
+sample.Fonts(0).Notes = "カンマ,引用""符""と" & vbLf & "改行を含むメモ(架空)"
+Dim csv = LedgerExport.ExportCsv(sample)
+Check("export CSV見出しに証跡列",
+csv.Contains("証跡ファイルパス") AndAlso csv.Contains("同人販売"))
+Check("export CSVに証跡パスと状態",
+csv.Contains("evidence/hoshikuzu-license.txt"))
+Dim parsed = LedgerExport.ParseCsv(csv)
+Check("export CSV行数(見出し+3件)", parsed.Count = 4, $"({parsed.Count})")
+Dim imported = LedgerExport.ImportCsvFonts(csv)
+Check("export CSV読み戻し件数", imported.Count = 3)
+Dim first = imported.First(Function(f) f.FamilyName.Contains("星屑"))
+Check("export CSV用途別往復",
+first.VideoUse = PermissionStatus.Allowed AndAlso
+first.LogoUse = PermissionStatus.Denied AndAlso
+first.Credit = CreditStatus.Required)
+Check("export CSV証跡往復",
+first.EvidenceFilePath = "evidence/hoshikuzu-license.txt" AndAlso
+first.AcquiredDate = "2026-12-01" AndAlso
+first.LicenseName = "架空ライセンスA")
+Check("export CSV改行入りメモ往復", first.Notes.Contains("改行を含むメモ"))
+Dim target = SampleData.CreateSampleLedger()
+Dim outcome = LedgerExport.AddMissingFonts(target, imported)
+Check("export 登録済みは追加しない",
+outcome.Item1 = 0 AndAlso outcome.Item2 = 3 AndAlso target.Fonts.Count = 3)
+Dim newFont = imported(0).CloneEntry()
+newFont.FamilyName = "新規フォント(架空)"
+newFont.FileName = "new-font.ttf"
+Dim outcome2 = LedgerExport.AddMissingFonts(target, {newFont})
+Check("export 未登録分だけ追加", outcome2.Item1 = 1 AndAlso target.Fonts.Count = 4)
+Check("export 空CSVは0件", LedgerExport.ImportCsvFonts("").Count = 0)
+File.WriteAllText(Path.Combine(outputDir, "sample-ledger.csv"),
+csv, New UTF8Encoding(True))
+End Sub
 
     Private Sub TestSamples(outputDir As String)
         Dim sample = SampleData.CreateSampleLedger()

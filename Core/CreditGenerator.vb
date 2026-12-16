@@ -33,8 +33,11 @@ Public Function CreditLine(font As FontEntry) As String
 If Not String.IsNullOrWhiteSpace(font.CreditTemplate) Then
 Return font.CreditTemplate.Trim().
 Replace("{フォント名}", font.DisplayName).
+Replace("{作者名}", If(font.Author, "").Trim()).
 Replace("{作者}", If(font.Author, "").Trim()).
-Replace("{URL}", If(font.DistributorUrl, "").Trim())
+Replace("{配布元URL}", If(font.DistributorUrl, "").Trim()).
+Replace("{URL}", If(font.DistributorUrl, "").Trim()).
+Replace("{ライセンス名}", If(font.LicenseName, "").Trim())
 End If
 Dim sb As New StringBuilder()
 sb.Append(font.DisplayName)
@@ -110,4 +113,150 @@ For Each f In result.Included
 sb.Append("- ").AppendLine(CreditLine(f))
 Next
 End Sub
+End Module
+
+''' <summary>媒体別クレジット文の出力先。</summary>
+Public Enum CreditMedia
+VideoDescription = 0 ' 動画説明欄
+GameCredit = 1 ' ゲームのクレジット画面
+DoujinColophon = 2 ' 同人誌奥付
+WebMarkdown = 3 ' Web掲載(Markdown)
+WebHtml = 4 ' Web掲載(HTML)
+XPost = 5 ' X投稿(1行・文字数警告付き)
+End Enum
+
+Public Module CreditMediaGenerator
+
+Public Function MediaLabel(media As CreditMedia) As String
+Select Case media
+Case CreditMedia.GameCredit: Return "ゲームクレジット画面用"
+Case CreditMedia.DoujinColophon: Return "同人誌奥付用"
+Case CreditMedia.WebMarkdown: Return "Web掲載用(Markdown)"
+Case CreditMedia.WebHtml: Return "Web掲載用(HTML)"
+Case CreditMedia.XPost: Return "X投稿用(1行)"
+Case Else: Return "動画説明欄用"
+End Select
+End Function
+
+Public Function AllMedia() As List(Of CreditMedia)
+Return New List(Of CreditMedia) From {
+CreditMedia.VideoDescription, CreditMedia.GameCredit,
+CreditMedia.DoujinColophon, CreditMedia.WebMarkdown,
+CreditMedia.WebHtml, CreditMedia.XPost}
+End Function
+
+''' <summary>
+''' 媒体別テンプレートでクレジット文を生成する。クレジット不要と
+''' 記録されたフォントは本文から外し、未確認は警告に明示する。
+''' 指定クレジット文の {フォント名} {作者名} {作者} {配布元URL}
+''' {URL} {ライセンス名} 置換は CreditGenerator.CreditLine が行う。
+''' </summary>
+Public Function GenerateForMedia(fonts As IEnumerable(Of FontEntry),
+media As CreditMedia,
+Optional workTitle As String = "") As CreditResult
+Dim base = CreditGenerator.Generate(fonts, CreditStyle.Description, workTitle)
+Dim result As New CreditResult With {
+.Included = base.Included,
+.ExcludedNotRequired = base.ExcludedNotRequired,
+.Warnings = New List(Of String)(base.Warnings)}
+Dim sb As New StringBuilder()
+Select Case media
+Case CreditMedia.VideoDescription
+sb.AppendLine("")
+If Not String.IsNullOrWhiteSpace(workTitle) Then
+sb.AppendLine(workTitle.Trim())
+End If
+AppendPlainLines(sb, result, "- ")
+Case CreditMedia.GameCredit
+sb.AppendLine("Fonts")
+For Each f In result.Included
+sb.AppendLine(f.DisplayName)
+If Not String.IsNullOrWhiteSpace(f.Author) Then
+sb.AppendLine($" by {f.Author.Trim()}")
+End If
+If Not String.IsNullOrWhiteSpace(f.LicenseName) Then
+sb.AppendLine($" License: {f.LicenseName.Trim()}")
+End If
+Next
+If result.Included.Count = 0 Then
+sb.AppendLine("(クレジット表記が必要なフォントはありません)")
+End If
+Case CreditMedia.DoujinColophon
+sb.AppendLine("使用フォント")
+For Each f In result.Included
+Dim line = f.DisplayName
+If Not String.IsNullOrWhiteSpace(f.Author) Then
+line &= $"({f.Author.Trim()})"
+End If
+sb.AppendLine(line)
+Next
+If result.Included.Count = 0 Then
+sb.AppendLine("(クレジット表記が必要なフォントはありません)")
+End If
+Case CreditMedia.WebMarkdown
+sb.AppendLine("## 使用フォント")
+sb.AppendLine()
+For Each f In result.Included
+If Not String.IsNullOrWhiteSpace(f.CreditTemplate) Then
+sb.AppendLine($"- {CreditGenerator.CreditLine(f)}")
+ElseIf FontEntry.IsHttpUrl(f.DistributorUrl) Then
+Dim author = If(String.IsNullOrWhiteSpace(f.Author), "",
+$" ({f.Author.Trim()})")
+sb.AppendLine($"- [{f.DisplayName}]({f.DistributorUrl.Trim()}){author}")
+Else
+sb.AppendLine($"- {CreditGenerator.CreditLine(f)}")
+End If
+Next
+If result.Included.Count = 0 Then
+sb.AppendLine("(クレジット表記が必要なフォントはありません)")
+End If
+Case CreditMedia.WebHtml
+sb.AppendLine("<section class=""font-credits"">")
+sb.AppendLine(" <h2>使用フォント</h2>")
+sb.AppendLine(" <ul>")
+For Each f In result.Included
+Dim name = HtmlEscape(f.DisplayName)
+Dim author = If(String.IsNullOrWhiteSpace(f.Author), "",
+$" ({HtmlEscape(f.Author.Trim())})")
+If Not String.IsNullOrWhiteSpace(f.CreditTemplate) Then
+sb.AppendLine($" <li>{HtmlEscape(CreditGenerator.CreditLine(f))}</li>")
+ElseIf FontEntry.IsHttpUrl(f.DistributorUrl) Then
+sb.AppendLine($" <li><a href=""{HtmlEscape(f.DistributorUrl.Trim())}"">{name}</a>{author}</li>")
+Else
+sb.AppendLine($" <li>{name}{author}</li>")
+End If
+Next
+sb.AppendLine(" </ul>")
+sb.AppendLine("</section>")
+Case CreditMedia.XPost
+If result.Included.Count = 0 Then
+sb.Append("使用フォント: なし")
+Else
+sb.Append("使用フォント: ")
+sb.Append(String.Join(" / ",
+result.Included.Select(Function(f) CreditGenerator.CreditLine(f))))
+End If
+If sb.Length > 280 Then
+result.Warnings.Add(
+$"X投稿用クレジット文が{sb.Length}文字あります(目安280文字を超えています)。短縮を検討してください。")
+End If
+End Select
+result.Text = sb.ToString().TrimEnd()
+Return result
+End Function
+
+Private Sub AppendPlainLines(sb As StringBuilder, result As CreditResult, prefix As String)
+If result.Included.Count = 0 Then
+sb.AppendLine("(クレジット表記が必要なフォントはありません)")
+Return
+End If
+For Each f In result.Included
+sb.Append(prefix).AppendLine(CreditGenerator.CreditLine(f))
+Next
+End Sub
+
+Public Function HtmlEscape(text As String) As String
+Return If(text, "").Replace("&", "&amp;").Replace("<", "&lt;").
+Replace(">", "&gt;").Replace("""", "&quot;")
+End Function
 End Module
